@@ -1,0 +1,481 @@
+================================================================================
+  CONFIGURACAO DE REDE — GESTAO INTELIGENTE DE VEGETACAO EM RODOVIAS (MOTIVA)
+  Disciplina: Edge Computing | Turma: 2CCR | Ciencia da Computacao
+================================================================================
+
+=== TOPOLOGIA ADOTADA ===
+
+  Router-on-a-Stick com 2 Switches Core (3560) + 4 Switches de Acesso (2960) + 1 Roteador
+
+  NOTA IMPORTANTE: Os switches 3560 (SW-CORE-1 e SW-CORE-2) possuem apenas
+  2 portas GigabitEthernet (Gi0/1 e Gi0/2). Conexoes com switches de acesso
+  devem usar portas FastEthernet (Fa0/x).
+
+  Cabos:
+    Router  -> Switch Core  : Copper Cross-Over
+    Switch  -> Switch       : Copper Cross-Over
+    Switch  -> PC/Host      : Copper Straight-Through
+
+  Diagrama logico:
+
+         [Roteador R1]
+               |  Gi0/0 -> Gi0/1 (Copper Cross-Over, trunk dot1q)
+         [SW-CORE-1] ---Gi0/2 <-> Gi0/2--- [SW-CORE-2]
+           /         \                      /         \
+       Fa0/1         Fa0/2             Fa0/1         Fa0/2
+         |             |                 |             |
+      [SW-ACC-1]  [SW-ACC-2]        [SW-ACC-3]   [SW-ACC-4]
+       VLAN 20     VLAN 20           VLAN 30       VLAN 10
+
+=== VLANS DEFINIDAS ===
+
+  VLAN 10 — Gerenciamento (switches, roteador)
+  VLAN 20 — Plataforma Operacional (servidores Edge, dashboard, ML)
+  VLAN 30 — Monitoramento de Areas Verdes (hosts de monitoramento)
+
+=== ENDEREÇAMENTO IPv4 ===
+
+  VLAN 10 — Gerenciamento
+    Rede:      192.168.10.0 /28
+    Mascara:   255.255.255.240
+    Gateway:   192.168.10.1
+    Hosts:     192.168.10.2 – 192.168.10.14  (14 hosts uteis)
+    Broadcast: 192.168.10.15
+
+  VLAN 20 — Plataforma Operacional
+    Rede:      192.168.20.0 /27
+    Mascara:   255.255.255.224
+    Gateway:   192.168.20.1
+    Hosts:     192.168.20.2 – 192.168.20.30  (30 hosts uteis)
+    Broadcast: 192.168.20.31
+
+  VLAN 30 — Monitoramento
+    Rede:      192.168.30.0 /27
+    Mascara:   255.255.255.224
+    Gateway:   192.168.30.1
+    Hosts:     192.168.30.2 – 192.168.30.30  (30 hosts uteis)
+    Broadcast: 192.168.30.31
+
+  IPs de Gerencia dos Switches (VLAN 10):
+    SW-CORE-1:  192.168.10.2
+    SW-CORE-2:  192.168.10.3
+    SW-ACC-1:   192.168.10.4
+    SW-ACC-2:   192.168.10.5
+    SW-ACC-3:   192.168.10.6
+    SW-ACC-4:   192.168.10.7
+
+  IPs de Hosts por VLAN (exemplo):
+    PC-VLAN20-A: 192.168.20.10  mask 255.255.255.224  gw 192.168.20.1
+    PC-VLAN20-B: 192.168.20.11  mask 255.255.255.224  gw 192.168.20.1
+    PC-VLAN30-A: 192.168.30.10  mask 255.255.255.224  gw 192.168.30.1
+    PC-VLAN30-B: 192.168.30.11  mask 255.255.255.224  gw 192.168.30.1
+    PC-VLAN10-A: 192.168.10.10  mask 255.255.255.240  gw 192.168.10.1
+    PC-VLAN10-B: 192.168.10.11  mask 255.255.255.240  gw 192.168.10.1
+
+================================================================================
+  CONFIGURACAO DO ROTEADOR — R1
+================================================================================
+
+! ── Habilitar roteamento entre VLANs (Router-on-a-Stick) ──────────────────
+
+Router> enable
+Router# configure terminal
+Router(config)# hostname R1
+
+! Interface fisica (uplink para SW-CORE-1 via Gi0/1) — ativar sem IP
+R1(config)# interface GigabitEthernet0/0
+R1(config-if)# no shutdown
+R1(config-if)# exit
+
+! Subinterface VLAN 10 — Gerenciamento
+R1(config)# interface GigabitEthernet0/0.10
+R1(config-subif)# encapsulation dot1Q 10
+R1(config-subif)# ip address 192.168.10.1 255.255.255.240
+R1(config-subif)# description VLAN_10_Gerenciamento
+R1(config-subif)# no shutdown
+R1(config-subif)# exit
+
+! Subinterface VLAN 20 — Plataforma Operacional
+R1(config)# interface GigabitEthernet0/0.20
+R1(config-subif)# encapsulation dot1Q 20
+R1(config-subif)# ip address 192.168.20.1 255.255.255.224
+R1(config-subif)# description VLAN_20_Plataforma_Operacional
+R1(config-subif)# no shutdown
+R1(config-subif)# exit
+
+! Subinterface VLAN 30 — Monitoramento
+R1(config)# interface GigabitEthernet0/0.30
+R1(config-subif)# encapsulation dot1Q 30
+R1(config-subif)# ip address 192.168.30.1 255.255.255.224
+R1(config-subif)# description VLAN_30_Monitoramento
+R1(config-subif)# no shutdown
+R1(config-subif)# exit
+
+! Salvar configuracao
+R1(config)# end
+R1# write memory
+
+! Verificacao:
+!   R1# show ip interface brief       -> subinterfaces devem estar up/up
+!   R1# show ip route                 -> 3 redes C: 192.168.10.0, 20.0, 30.0
+
+================================================================================
+  CONFIGURACAO DO SW-CORE-1
+================================================================================
+! Modelo: Cisco 3560-24PS
+! Portas GigabitEthernet disponiveis: Gi0/1 e Gi0/2 APENAS
+! Conexoes com access switches usam FastEthernet (Fa0/x)
+! NOTA: portas GigabitEthernet (3560) requerem "switchport trunk encapsulation dot1q"
+!       antes de "switchport mode trunk". Portas FastEthernet NAO requerem.
+
+Switch> enable
+Switch# configure terminal
+Switch(config)# hostname SW-CORE-1
+
+! Criar VLANs
+SW-CORE-1(config)# vlan 10
+SW-CORE-1(config-vlan)# name Gerenciamento
+SW-CORE-1(config-vlan)# exit
+SW-CORE-1(config)# vlan 20
+SW-CORE-1(config-vlan)# name Plataforma_Operacional
+SW-CORE-1(config-vlan)# exit
+SW-CORE-1(config)# vlan 30
+SW-CORE-1(config-vlan)# name Monitoramento
+SW-CORE-1(config-vlan)# exit
+
+! Gi0/1 — Uplink trunk para Roteador R1 (Copper Cross-Over)
+SW-CORE-1(config)# interface GigabitEthernet0/1
+SW-CORE-1(config-if)# description Uplink_para_R1
+SW-CORE-1(config-if)# switchport trunk encapsulation dot1q
+SW-CORE-1(config-if)# switchport mode trunk
+SW-CORE-1(config-if)# switchport trunk allowed vlan 10,20,30
+SW-CORE-1(config-if)# no shutdown
+SW-CORE-1(config-if)# exit
+
+! Gi0/2 — Interconexao trunk para SW-CORE-2 (Copper Cross-Over, redundancia STP)
+SW-CORE-1(config)# interface GigabitEthernet0/2
+SW-CORE-1(config-if)# description Interlink_SW-CORE-2
+SW-CORE-1(config-if)# switchport trunk encapsulation dot1q
+SW-CORE-1(config-if)# switchport mode trunk
+SW-CORE-1(config-if)# switchport trunk allowed vlan 10,20,30
+SW-CORE-1(config-if)# no shutdown
+SW-CORE-1(config-if)# exit
+
+! Fa0/1 — Downlink trunk para SW-ACC-1 (Copper Cross-Over)
+! FastEthernet NAO precisa de "switchport trunk encapsulation dot1q"
+SW-CORE-1(config)# interface FastEthernet0/1
+SW-CORE-1(config-if)# description Downlink_para_SW-ACC-1
+SW-CORE-1(config-if)# switchport mode trunk
+SW-CORE-1(config-if)# switchport trunk allowed vlan 10,20,30
+SW-CORE-1(config-if)# no shutdown
+SW-CORE-1(config-if)# exit
+
+! Fa0/2 — Downlink trunk para SW-ACC-2 (Copper Cross-Over)
+SW-CORE-1(config)# interface FastEthernet0/2
+SW-CORE-1(config-if)# description Downlink_para_SW-ACC-2
+SW-CORE-1(config-if)# switchport mode trunk
+SW-CORE-1(config-if)# switchport trunk allowed vlan 10,20,30
+SW-CORE-1(config-if)# no shutdown
+SW-CORE-1(config-if)# exit
+
+! STP — definir como Root Bridge primario (priority 4096)
+SW-CORE-1(config)# spanning-tree mode rapid-pvst
+SW-CORE-1(config)# spanning-tree vlan 10 priority 4096
+SW-CORE-1(config)# spanning-tree vlan 20 priority 4096
+SW-CORE-1(config)# spanning-tree vlan 30 priority 4096
+
+! Interface de gerenciamento VLAN 10
+SW-CORE-1(config)# interface vlan 10
+SW-CORE-1(config-if)# ip address 192.168.10.2 255.255.255.240
+SW-CORE-1(config-if)# no shutdown
+SW-CORE-1(config-if)# exit
+SW-CORE-1(config)# ip default-gateway 192.168.10.1
+
+SW-CORE-1(config)# end
+SW-CORE-1# write memory
+
+! Verificacao:
+!   SW-CORE-1# show vlan brief
+!   SW-CORE-1# show interfaces trunk
+!   SW-CORE-1# show spanning-tree      -> deve mostrar "This bridge is the root"
+
+================================================================================
+  CONFIGURACAO DO SW-CORE-2
+================================================================================
+! Modelo: Cisco 3560-24PS
+! Portas GigabitEthernet disponiveis: Gi0/1 e Gi0/2 APENAS
+! NOTA: Gi0/2 conecta em SW-CORE-1 (Gi0/2). Fa0/1 e Fa0/2 para access switches.
+
+Switch> enable
+Switch# configure terminal
+Switch(config)# hostname SW-CORE-2
+
+! Criar VLANs
+SW-CORE-2(config)# vlan 10
+SW-CORE-2(config-vlan)# name Gerenciamento
+SW-CORE-2(config-vlan)# exit
+SW-CORE-2(config)# vlan 20
+SW-CORE-2(config-vlan)# name Plataforma_Operacional
+SW-CORE-2(config-vlan)# exit
+SW-CORE-2(config)# vlan 30
+SW-CORE-2(config-vlan)# name Monitoramento
+SW-CORE-2(config-vlan)# exit
+
+! Gi0/2 — Interconexao trunk para SW-CORE-1 (Copper Cross-Over, redundancia STP)
+SW-CORE-2(config)# interface GigabitEthernet0/2
+SW-CORE-2(config-if)# description Interlink_SW-CORE-1
+SW-CORE-2(config-if)# switchport trunk encapsulation dot1q
+SW-CORE-2(config-if)# switchport mode trunk
+SW-CORE-2(config-if)# switchport trunk allowed vlan 10,20,30
+SW-CORE-2(config-if)# no shutdown
+SW-CORE-2(config-if)# exit
+
+! Fa0/1 — Downlink trunk para SW-ACC-3 (Copper Cross-Over)
+SW-CORE-2(config)# interface FastEthernet0/1
+SW-CORE-2(config-if)# description Downlink_para_SW-ACC-3
+SW-CORE-2(config-if)# switchport mode trunk
+SW-CORE-2(config-if)# switchport trunk allowed vlan 10,20,30
+SW-CORE-2(config-if)# no shutdown
+SW-CORE-2(config-if)# exit
+
+! Fa0/2 — Downlink trunk para SW-ACC-4 (Copper Cross-Over)
+SW-CORE-2(config)# interface FastEthernet0/2
+SW-CORE-2(config-if)# description Downlink_para_SW-ACC-4
+SW-CORE-2(config-if)# switchport mode trunk
+SW-CORE-2(config-if)# switchport trunk allowed vlan 10,20,30
+SW-CORE-2(config-if)# no shutdown
+SW-CORE-2(config-if)# exit
+
+! STP — definir como Root Bridge secundario (priority 8192)
+SW-CORE-2(config)# spanning-tree mode rapid-pvst
+SW-CORE-2(config)# spanning-tree vlan 10 priority 8192
+SW-CORE-2(config)# spanning-tree vlan 20 priority 8192
+SW-CORE-2(config)# spanning-tree vlan 30 priority 8192
+
+! Interface de gerenciamento VLAN 10
+SW-CORE-2(config)# interface vlan 10
+SW-CORE-2(config-if)# ip address 192.168.10.3 255.255.255.240
+SW-CORE-2(config-if)# no shutdown
+SW-CORE-2(config-if)# exit
+SW-CORE-2(config)# ip default-gateway 192.168.10.1
+
+SW-CORE-2(config)# end
+SW-CORE-2# write memory
+
+! Verificacao:
+!   SW-CORE-2# show spanning-tree      -> Root ID deve apontar para SW-CORE-1
+
+================================================================================
+  CONFIGURACAO DO SW-ACC-1 (VLAN 20 — Plataforma Operacional)
+================================================================================
+! Modelo: Cisco 2960-24TT
+! Uplink: Fa0/1 -> SW-CORE-1 Fa0/1 (Copper Cross-Over, trunk)
+! Hosts:  Fa0/2+ -> PCs VLAN 20 (Copper Straight-Through, access)
+
+Switch> enable
+Switch# configure terminal
+Switch(config)# hostname SW-ACC-1
+
+! Criar VLANs necessarias
+SW-ACC-1(config)# vlan 10
+SW-ACC-1(config-vlan)# name Gerenciamento
+SW-ACC-1(config-vlan)# exit
+SW-ACC-1(config)# vlan 20
+SW-ACC-1(config-vlan)# name Plataforma_Operacional
+SW-ACC-1(config-vlan)# exit
+
+! Fa0/1 — Uplink trunk para SW-CORE-1
+SW-ACC-1(config)# interface FastEthernet0/1
+SW-ACC-1(config-if)# description Uplink_SW-CORE-1
+SW-ACC-1(config-if)# switchport mode trunk
+SW-ACC-1(config-if)# switchport trunk allowed vlan 10,20,30
+SW-ACC-1(config-if)# no shutdown
+SW-ACC-1(config-if)# exit
+
+! Fa0/2 — Porta de acesso para hosts VLAN 20 (Copper Straight-Through)
+SW-ACC-1(config)# interface FastEthernet0/2
+SW-ACC-1(config-if)# description Host_VLAN20
+SW-ACC-1(config-if)# switchport mode access
+SW-ACC-1(config-if)# switchport access vlan 20
+SW-ACC-1(config-if)# spanning-tree portfast
+SW-ACC-1(config-if)# no shutdown
+SW-ACC-1(config-if)# exit
+
+! Interface de gerenciamento VLAN 10
+SW-ACC-1(config)# interface vlan 10
+SW-ACC-1(config-if)# ip address 192.168.10.4 255.255.255.240
+SW-ACC-1(config-if)# no shutdown
+SW-ACC-1(config-if)# exit
+SW-ACC-1(config)# ip default-gateway 192.168.10.1
+
+SW-ACC-1(config)# end
+SW-ACC-1# write memory
+
+================================================================================
+  CONFIGURACAO DO SW-ACC-2 (VLAN 20 — Plataforma Operacional)
+================================================================================
+! Uplink: Fa0/1 -> SW-CORE-1 Fa0/2 (Copper Cross-Over, trunk)
+! Hosts:  Fa0/2+ -> PCs VLAN 20 (Copper Straight-Through, access)
+
+Switch> enable
+Switch# configure terminal
+Switch(config)# hostname SW-ACC-2
+
+SW-ACC-2(config)# vlan 10
+SW-ACC-2(config-vlan)# name Gerenciamento
+SW-ACC-2(config-vlan)# exit
+SW-ACC-2(config)# vlan 20
+SW-ACC-2(config-vlan)# name Plataforma_Operacional
+SW-ACC-2(config-vlan)# exit
+
+SW-ACC-2(config)# interface FastEthernet0/1
+SW-ACC-2(config-if)# description Uplink_SW-CORE-1
+SW-ACC-2(config-if)# switchport mode trunk
+SW-ACC-2(config-if)# switchport trunk allowed vlan 10,20,30
+SW-ACC-2(config-if)# no shutdown
+SW-ACC-2(config-if)# exit
+
+SW-ACC-2(config)# interface FastEthernet0/2
+SW-ACC-2(config-if)# description Host_VLAN20
+SW-ACC-2(config-if)# switchport mode access
+SW-ACC-2(config-if)# switchport access vlan 20
+SW-ACC-2(config-if)# spanning-tree portfast
+SW-ACC-2(config-if)# no shutdown
+SW-ACC-2(config-if)# exit
+
+SW-ACC-2(config)# interface vlan 10
+SW-ACC-2(config-if)# ip address 192.168.10.5 255.255.255.240
+SW-ACC-2(config-if)# no shutdown
+SW-ACC-2(config-if)# exit
+SW-ACC-2(config)# ip default-gateway 192.168.10.1
+
+SW-ACC-2(config)# end
+SW-ACC-2# write memory
+
+================================================================================
+  CONFIGURACAO DO SW-ACC-3 (VLAN 30 — Monitoramento)
+================================================================================
+! Uplink: Fa0/1 -> SW-CORE-2 Fa0/1 (Copper Cross-Over, trunk)
+! Hosts:  Fa0/2+ -> PCs VLAN 30 (Copper Straight-Through, access)
+
+Switch> enable
+Switch# configure terminal
+Switch(config)# hostname SW-ACC-3
+
+SW-ACC-3(config)# vlan 10
+SW-ACC-3(config-vlan)# name Gerenciamento
+SW-ACC-3(config-vlan)# exit
+SW-ACC-3(config)# vlan 30
+SW-ACC-3(config-vlan)# name Monitoramento
+SW-ACC-3(config-vlan)# exit
+
+SW-ACC-3(config)# interface FastEthernet0/1
+SW-ACC-3(config-if)# description Uplink_SW-CORE-2
+SW-ACC-3(config-if)# switchport mode trunk
+SW-ACC-3(config-if)# switchport trunk allowed vlan 10,20,30
+SW-ACC-3(config-if)# no shutdown
+SW-ACC-3(config-if)# exit
+
+SW-ACC-3(config)# interface FastEthernet0/2
+SW-ACC-3(config-if)# description Host_VLAN30
+SW-ACC-3(config-if)# switchport mode access
+SW-ACC-3(config-if)# switchport access vlan 30
+SW-ACC-3(config-if)# spanning-tree portfast
+SW-ACC-3(config-if)# no shutdown
+SW-ACC-3(config-if)# exit
+
+SW-ACC-3(config)# interface vlan 10
+SW-ACC-3(config-if)# ip address 192.168.10.6 255.255.255.240
+SW-ACC-3(config-if)# no shutdown
+SW-ACC-3(config-if)# exit
+SW-ACC-3(config)# ip default-gateway 192.168.10.1
+
+SW-ACC-3(config)# end
+SW-ACC-3# write memory
+
+================================================================================
+  CONFIGURACAO DO SW-ACC-4 (VLAN 10 — Gerenciamento)
+================================================================================
+! Uplink: Fa0/1 -> SW-CORE-2 Fa0/2 (Copper Cross-Over, trunk)
+! Hosts:  Fa0/2+ -> PCs VLAN 10 (Copper Straight-Through, access)
+
+Switch> enable
+Switch# configure terminal
+Switch(config)# hostname SW-ACC-4
+
+SW-ACC-4(config)# vlan 10
+SW-ACC-4(config-vlan)# name Gerenciamento
+SW-ACC-4(config-vlan)# exit
+
+SW-ACC-4(config)# interface FastEthernet0/1
+SW-ACC-4(config-if)# description Uplink_SW-CORE-2
+SW-ACC-4(config-if)# switchport mode trunk
+SW-ACC-4(config-if)# switchport trunk allowed vlan 10,20,30
+SW-ACC-4(config-if)# no shutdown
+SW-ACC-4(config-if)# exit
+
+SW-ACC-4(config)# interface FastEthernet0/2
+SW-ACC-4(config-if)# description Host_VLAN10
+SW-ACC-4(config-if)# switchport mode access
+SW-ACC-4(config-if)# switchport access vlan 10
+SW-ACC-4(config-if)# spanning-tree portfast
+SW-ACC-4(config-if)# no shutdown
+SW-ACC-4(config-if)# exit
+
+SW-ACC-4(config)# interface vlan 10
+SW-ACC-4(config-if)# ip address 192.168.10.7 255.255.255.240
+SW-ACC-4(config-if)# no shutdown
+SW-ACC-4(config-if)# exit
+SW-ACC-4(config)# ip default-gateway 192.168.10.1
+
+SW-ACC-4(config)# end
+SW-ACC-4# write memory
+
+================================================================================
+  COMANDOS DE VERIFICACAO
+================================================================================
+
+--- Em qualquer switch ---
+show vlan brief                        ! VLANs ativas e portas atribuidas
+show interfaces trunk                  ! Trunks ativos + VLANs permitidas
+show interfaces status                 ! Todos os portas: modo, VLAN, velocidade
+show spanning-tree                     ! Topologia STP completa
+show spanning-tree vlan 10             ! STP de uma VLAN especifica
+show running-config                    ! Configuracao completa atual
+show mac address-table                 ! MACs aprendidos por VLAN
+
+--- Em SW-CORE-1 (verificar Root Bridge) ---
+SW-CORE-1# show spanning-tree
+! Esperado: "This bridge is the root" para VLANs 10, 20 e 30
+
+--- Em SW-CORE-2 (verificar secundario) ---
+SW-CORE-2# show spanning-tree
+! Esperado: Root ID apontando para o MAC de SW-CORE-1
+
+--- Em R1 ---
+R1# show ip interface brief            ! Subinterfaces up/up
+R1# show ip route                      ! 3 redes C: 10.0/28, 20.0/27, 30.0/27
+R1# show running-config                ! Configuracao completa
+
+--- Teste de conectividade inter-VLAN (no PC) ---
+ping 192.168.20.1    ! Gateway VLAN 20
+ping 192.168.30.10   ! Host em VLAN 30 (de um host em VLAN 20)
+ping 192.168.10.10   ! Host em VLAN 10 (de um host em VLAN 20)
+
+================================================================================
+  RESUMO DE PORTAS E CABOS
+================================================================================
+
+  Conexao                          De            Para          Cabo
+  -----------------------------------------------------------------------
+  R1 Gi0/0  ->  SW-CORE-1 Gi0/1   R1            SW-CORE-1     Cross-Over
+  SW-CORE-1 Gi0/2 <-> SW-CORE-2 Gi0/2  CORE-1  CORE-2        Cross-Over
+  SW-CORE-1 Fa0/1 ->  SW-ACC-1 Fa0/1   CORE-1  ACC-1         Cross-Over
+  SW-CORE-1 Fa0/2 ->  SW-ACC-2 Fa0/1   CORE-1  ACC-2         Cross-Over
+  SW-CORE-2 Fa0/1 ->  SW-ACC-3 Fa0/1   CORE-2  ACC-3         Cross-Over
+  SW-CORE-2 Fa0/2 ->  SW-ACC-4 Fa0/1   CORE-2  ACC-4         Cross-Over
+  SW-ACC-x  Fa0/2 ->  PC               ACC-x   PC            Straight-Through
+
+================================================================================
+  FIM DO ARQUIVO
+================================================================================
